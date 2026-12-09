@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import Navbar from "../../components/Navbar/navbar";
 import FlushWarrantyFooter from "../../components/Footer/flushWarrantyFooter";
-import axios from "axios";
+import { createSubscription } from "../../lib/ghl";
 import "./paymentMethod.css";
 import Loader from "../../components/Loader/Loader";
 import "../../components/Loader/loader.css"; // Import your loader CSS
@@ -29,11 +29,6 @@ function PaymentMethod() {
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(false);
   const [minLoading, setMinLoading] = useState(true);
-
-  // NMI Configuration
-  const NMI_SECURITY_KEY = import.meta.env.VITE_NMI_SECURITY_KEY;
-  const NMI_API_URL = import.meta.env.VITE_NMI_API_URL;
-  const CORS_PROXY = import.meta.env.VITE_CORS_PROXY;
 
   useEffect(() => {
     if (!selectedPlans || !contactData || !contactId) {
@@ -165,7 +160,6 @@ function PaymentMethod() {
         const totalMonthlyAmount = monthlyAmount + taxAmount;
 
         const params = new URLSearchParams();
-        params.append("security_key", NMI_SECURITY_KEY);
         params.append("recurring", "add_subscription");
         params.append("start_date", getNextMonthFirstDay());
         params.append("plan_amount", totalMonthlyAmount.toFixed(2)); // Include tax in the amount
@@ -199,19 +193,12 @@ function PaymentMethod() {
         params.append("phone", contactData.phone);
         params.append("order_description", `${plan.title} - ${plan.duration} (Includes tax: $${taxAmount.toFixed(2)})`);
 
-        const response = await axios.post(
-          `${import.meta.env.VITE_SERVER_BASE_URL}/api/nmi-subscription`,
-          {
-            params: params.toString(),
-            contactId: contactId,
-            contactData: contactData,
-          },
-          { headers: { "Content-Type": "application/json" } }
-        );
+        // security_key is added by the backend — never sent from the browser.
+        const nmiResult = await createSubscription(params.toString(), contactId);
 
         // Parse NMI response (they return a query string)
         const responseData = Object.fromEntries(
-          new URLSearchParams(response.data).entries()
+          new URLSearchParams(nmiResult).entries()
         );
 
         if (responseData.response !== "1") {

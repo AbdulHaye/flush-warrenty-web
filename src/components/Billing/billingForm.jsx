@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import axios from "axios";
+import { getContact, updateContact } from "../../lib/ghl";
 import Navbar from "../Navbar/navbar";
 import FlushWarrantyFooter from "../Footer/flushWarrantyFooter";
 import Toast from "../Toast/Toast";
@@ -63,7 +63,6 @@ const BillingForm = () => {
     selectedIds: [],
   };
 
-  const BEARER_TOKEN = import.meta.env.VITE_GHL_API_TOKEN;
   const [contactData, setContactData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [submitLoading, setSubmitLoading] = useState(false);
@@ -117,14 +116,6 @@ const BillingForm = () => {
     PRICE_108_MONTHS: "FIELD_ID_FOR_108_MONTHS_PRICE",
   };
 
-  const api = axios.create({
-    baseURL: "https://rest.gohighlevel.com/v1",
-    headers: {
-      Authorization: `Bearer ${BEARER_TOKEN}`,
-      "Content-Type": "application/json",
-    },
-  });
-
   useEffect(() => {
     const fetchContactData = async () => {
       try {
@@ -135,11 +126,11 @@ const BillingForm = () => {
           return;
         }
 
-        const response = await api.get(`/contacts/${contactId}`);
-        setContactData(response.data.contact);
+        const contact = await getContact(contactId);
+        setContactData(contact);
 
-        if (response.data.contact.customField) {
-          const customFields = response.data.contact.customField;
+        if (contact?.customField) {
+          const customFields = contact.customField;
           setFormData({
             billing_full_name:
               customFields.find((f) => f.id === FIELD_IDS.BILLING_FULL_NAME)
@@ -335,7 +326,7 @@ const BillingForm = () => {
         { id: FIELD_IDS.COOKING_FREQUENCY, value: formData.cookingFrequency },
       ].filter((field) => field.value !== "" && field.value !== undefined);
 
-      await api.put(`/contacts/${contactId}`, {
+      await updateContact(contactId, {
         customField: customFields,
       });
 

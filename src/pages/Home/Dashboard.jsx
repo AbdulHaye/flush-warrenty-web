@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import axios from "axios";
+import { getMe, clearSession } from "../../lib/ghl";
 import { useNavigate } from "react-router-dom";
 import Navbar from "../../components/Navbar/navbar";
 import FlushWarrantyFooter from "../../components/Footer/flushWarrantyFooter";
@@ -24,34 +24,20 @@ function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [openItems, setOpenItems] = useState({});
-  const contactId = localStorage.getItem("contactId");
   const [minLoading, setMinLoading] = useState(true);
   const navigate = useNavigate();
 
   const handleLogout = () => {
-    localStorage.removeItem("contactId");
+    clearSession();
     navigate("/my-account");
   };
 
   useEffect(() => {
     const fetchContactData = async () => {
-      if (!contactId) {
-        setError("No user logged in");
-        setLoading(false);
-        return;
-      }
-
       try {
-        const response = await axios.get(
-          `https://rest.gohighlevel.com/v1/contacts/${contactId}`,
-          {
-            headers: {
-              Authorization: `Bearer ${import.meta.env.VITE_GHL_API_TOKEN}`,
-            },
-          }
-        );
-        setContactData(response.data.contact);
-        const pdfField = response.data.contact.customField?.find(
+        const contact = await getMe();
+        setContactData(contact);
+        const pdfField = contact.customField?.find(
           (f) => f.id === "SQve6zC3OD09c0tyTCH0"
         );
 
@@ -61,6 +47,11 @@ function Dashboard() {
         const pdfUrll = pdfData?.url;
         setPdfUrl(pdfUrll || "");
       } catch (err) {
+        if (err.response?.status === 401) {
+          clearSession();
+          navigate("/my-account");
+          return;
+        }
         setError("Error fetching user data");
         console.error(err);
       } finally {
@@ -75,7 +66,7 @@ function Dashboard() {
     }, 3000);
 
     return () => clearTimeout(timer);
-  }, [contactId]);
+  }, [navigate]);
 
   const getCustomFieldValue = (fieldId) => {
     if (!contactData?.customField) return null;

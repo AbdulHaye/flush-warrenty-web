@@ -1,107 +1,9 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import axios from "axios";
+import { login, forgotPassword, apiErrorMessage } from "../../lib/ghl";
 import Navbar from "../Navbar/navbar";
 import FlushWarrantyFooter from "../Footer/flushWarrantyFooter";
 import "./AuthStyles.css";
-
-// Constants for rate limiting
-const RESET_LIMIT = 5;
-const RESET_WINDOW_HOURS = 1;
-
-const getResetAttempts = (email) => {
-  if (!email) return 0;
-
-  try {
-    const attemptsData = localStorage.getItem("resetAttempts");
-    let attemptsMap = {};
-
-    if (attemptsData) {
-      try {
-        attemptsMap = JSON.parse(attemptsData) || {};
-      } catch (e) {
-        attemptsMap = {};
-      }
-    }
-
-    // If email doesn't exist in map or structure is invalid, initialize it
-    if (!attemptsMap[email] || typeof attemptsMap[email] !== "object") {
-      return 0;
-    }
-
-    // Check if time window has expired (1 hour from first attempt)
-    const timeElapsed = Date.now() - attemptsMap[email].firstAttemptTime;
-    if (timeElapsed > RESET_WINDOW_HOURS * 60 * 60 * 1000) {
-      // Time window expired, reset this email's attempts
-      delete attemptsMap[email];
-      localStorage.setItem("resetAttempts", JSON.stringify(attemptsMap));
-      return 0;
-    }
-
-    return attemptsMap[email].count || 0;
-  } catch (e) {
-    console.error("Error getting reset attempts:", e);
-    return 0;
-  }
-};
-
-const incrementResetAttempts = (email) => {
-  if (!email) return 0;
-
-  try {
-    const attemptsData = localStorage.getItem("resetAttempts");
-    let attemptsMap = {};
-
-    if (attemptsData) {
-      try {
-        attemptsMap = JSON.parse(attemptsData) || {};
-      } catch (e) {
-        attemptsMap = {};
-      }
-    }
-
-    // Initialize if this is the first attempt for this email
-    if (!attemptsMap[email] || typeof attemptsMap[email] !== "object") {
-      attemptsMap[email] = {
-        count: 0,
-        firstAttemptTime: Date.now(), // Record first attempt time
-        lastAttemptTime: Date.now(),
-      };
-    }
-
-    // Increment count and update last attempt time
-    attemptsMap[email].count += 1;
-    attemptsMap[email].lastAttemptTime = Date.now();
-
-    localStorage.setItem("resetAttempts", JSON.stringify(attemptsMap));
-    return attemptsMap[email].count;
-  } catch (e) {
-    console.error("Error incrementing reset attempts:", e);
-    return 0;
-  }
-};
-
-const getRemainingTime = (email) => {
-  if (!email) return 0;
-
-  try {
-    const attemptsData = localStorage.getItem("resetAttempts");
-    if (!attemptsData) return 0;
-
-    const attemptsMap = JSON.parse(attemptsData) || {};
-    if (!attemptsMap[email] || !attemptsMap[email].firstAttemptTime) return 0;
-
-    const timeElapsed = Date.now() - attemptsMap[email].firstAttemptTime;
-    const remainingTime = Math.max(
-      0,
-      RESET_WINDOW_HOURS * 60 * 60 * 1000 - timeElapsed
-    );
-
-    return Math.ceil(remainingTime / (60 * 1000)); // Return remaining minutes
-  } catch (e) {
-    return 0;
-  }
-};
 
 function MyAccount() {
   const [email, setEmail] = useState("");
@@ -119,48 +21,12 @@ function MyAccount() {
     e.preventDefault();
     if (isLoggingIn) return;
     setIsLoggingIn(true);
+    setError("");
     try {
-      const response = await axios.get(
-        `https://rest.gohighlevel.com/v1/contacts?query=${email}`,
-        {
-          headers: {
-            Authorization: `Bearer ${import.meta.env.VITE_GHL_API_TOKEN}`,
-          },
-        }
-      );
-
-      const contacts = response.data.contacts;
-      const contact = contacts.find(
-        (contact) => contact.email?.toLowerCase() === email.toLowerCase()
-      );
-
-      if (!contact) {
-        setError("No contact found with this email");
-        return;
-      }
-
-      const storedPassword = contact.customField?.find(
-        (f) => f.id === "bPKri73yB589zkIAnxeC"
-      )?.value;
-
-      if (
-        storedPassword === undefined ||
-        storedPassword === null ||
-        storedPassword === ""
-      ) {
-        setError("No password set for this account. Please sign up first.");
-        return;
-      }
-
-      if (storedPassword === password) {
-        localStorage.setItem("contactId", contact.id);
-        navigate("/dashboard");
-      } else {
-        setError("Invalid password");
-      }
+      await login(email, password);
+      navigate("/dashboard");
     } catch (err) {
-      setError("Error logging in. Please try again.");
-      console.error(err);
+      setError(apiErrorMessage(err, "Error logging in. Please try again."));
     } finally {
       setIsLoggingIn(false);
     }
@@ -172,43 +38,22 @@ function MyAccount() {
       return;
     }
 
-    // Check reset attempts for this specific email
-    const attempts = getResetAttempts(forgotPasswordEmail);
-    if (attempts >= RESET_LIMIT) {
-      const remainingMinutes = getRemainingTime(forgotPasswordEmail);
-      setForgotPasswordError(
-        `You've reached the maximum number of password reset attempts (${RESET_LIMIT}). ` +
-          `Please try again in ${remainingMinutes} minute(s).`
-      );
-      return;
-    }
-
     setIsSendingReset(true);
     setForgotPasswordError("");
     setForgotPasswordSuccess("");
 
     try {
-      // Send only the email to the webhook
-      await axios.post(
-        "https://services.leadconnectorhq.com/hooks/YihBpZKyQw1X7pKsmqdp/webhook-trigger/b45a2287-8989-4205-967b-545143ee656e",
-        { email: forgotPasswordEmail },
-        { headers: { "Content-Type": "application/json" } }
-      );
-
-      // Increment attempts only on successful request
-      incrementResetAttempts(forgotPasswordEmail);
-
-      setForgotPasswordSuccess(
-        "Password reset instructions have been sent to your email"
-      );
+      const result = await forgotPassword(forgotPasswordEmail);
+      setForgotPasswordSuccess(result.message);
       setForgotPasswordEmail("");
       setTimeout(() => {
         setShowForgotPasswordModal(false);
         setForgotPasswordSuccess("");
       }, 3000);
     } catch (err) {
-      setForgotPasswordError("Failed to send reset request. Please try again.");
-      console.error("Webhook error:", err);
+      setForgotPasswordError(
+        apiErrorMessage(err, "Failed to send reset request. Please try again.")
+      );
     } finally {
       setIsSendingReset(false);
     }
@@ -371,22 +216,6 @@ function MyAccount() {
                 />
               </div>
 
-              {forgotPasswordEmail &&
-                getResetAttempts(forgotPasswordEmail) > 0 && (
-                  <div className="attempts-remaining">
-                    Attempts remaining for {forgotPasswordEmail}:{" "}
-                    {RESET_LIMIT - getResetAttempts(forgotPasswordEmail)} of{" "}
-                    {RESET_LIMIT}
-                    <br />
-                    {getResetAttempts(forgotPasswordEmail) >= RESET_LIMIT && (
-                      <>
-                        Time remaining: {getRemainingTime(forgotPasswordEmail)}{" "}
-                        minute(s)
-                      </>
-                    )}
-                  </div>
-                )}
-
               {forgotPasswordError && (
                 <div className="auth-error-message">
                   <svg
@@ -444,10 +273,7 @@ function MyAccount() {
                 type="button"
                 className="auth-button auth-button-primary"
                 onClick={handleForgotPassword}
-                disabled={
-                  isSendingReset ||
-                  getResetAttempts(forgotPasswordEmail) >= RESET_LIMIT
-                }
+                disabled={isSendingReset}
               >
                 {isSendingReset ? (
                   <>

@@ -19,7 +19,7 @@ import Dashboard from "./pages/Home/Dashboard";
 import PaymentMethod from "./pages/Payment/PaymentMethod";
 import { BrowserRouter as Router, Route, Routes } from "react-router-dom";
 import ProtectedRoute from "./components/ProtectedRoute/ProtectedRoute";
-import RefreshTokenComponent from "./components/token/RefreshTokenComponent";
+import ResetPassword from "./components/MyAccount/ResetPassword";
 
 function App() {
   return (
@@ -34,7 +34,7 @@ function App() {
         <Route path="/billing" element={<BillingForm />} />
         <Route path="/payment/:id" element={<Agreement />} />
         <Route path="/payment-method" element={<PaymentMethod />} />
-        <Route path="/refresh-token" element={<RefreshTokenComponent />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
 
         <Route
           path="/dashboard"

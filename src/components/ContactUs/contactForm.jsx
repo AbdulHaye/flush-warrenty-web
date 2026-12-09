@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Formik, Form, Field, ErrorMessage } from "formik";
 import * as Yup from "yup";
-import axios from "axios";
+import { upsertContact } from "../../lib/ghl";
 import underline from "./../../assets/underline_image.png";
 import Toast from "../../components/Toast/Toast";
 
@@ -50,13 +50,8 @@ const ContactForm = () => {
   const handleSubmit = async (values, { setSubmitting, resetForm }) => {
     setSubmitting(true);
 
-    // Debug: Log the values being sent
-    console.log("Form Values:", values);
-
     try {
-      const response = await axios.post(
-        "https://rest.gohighlevel.com/v1/contacts/",
-        {
+      await upsertContact({
           firstName: values.firstName,
           lastName: values.lastName,
           email: values.email,
@@ -68,18 +63,8 @@ const ContactForm = () => {
               value: values.message,
             },
           ],
-          updateIfDuplicate: true,
-        },
-        {
-          headers: {
-            Authorization: `Bearer ${import.meta.env.VITE_GHL_API_TOKEN}`,
-            "Content-Type": "application/json",
-            "Location-Id": import.meta.env.VITE_GHL_LOCATION_ID,
-          },
-        }
-      );
+        });
 
-      console.log("Contact created/updated:", response.data);
       showToast("Contact submitted successfully!", "success");
       resetForm();
     } catch (error) {
@@ -88,7 +73,7 @@ const ContactForm = () => {
         error.response?.data || error.message
       );
       if (
-        error.response?.data?.message?.includes("customField") ||
+        error.response?.data?.error?.includes("customField") ||
         error.response?.data?.message?.includes("CYEXzqZyjj4blhEl4xLu")
       ) {
         showToast(

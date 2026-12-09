@@ -184,7 +184,7 @@ function Shop() {
     const selectedCards = productCards.filter((_, idx) => selected[idx]);
     const selectedTitles = selectedCards.map((card) => card.title);
     const selectedIds = selectedCards.map((card) => card.id);
-    const selectedPrices = selectedCards.map((card, idx) => {
+    const selectedPrices = selectedCards.map((card) => {
       const isSubPlan = SUB_PACKAGE_IDS.includes(card.id);
       if (isSubPlan && isMainPackageSelected) {
         return "$0/Month";

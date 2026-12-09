@@ -36,3 +36,6 @@ chrome-user-data
 .vscode
 *.swp
 *.swo
+# Claude Code local context (never commit)
+CLAUDE.md
+CLAUDE.local.md

@@ -1,6 +1,4 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import axios from "axios";
-import qs from "qs";
 import Navbar from "../../components/Navbar/navbar";
 import FlushWarrantyFooter from "../../components/Footer/flushWarrantyFooter";
 import { IoIosArrowDown } from "react-icons/io";
@@ -14,10 +12,10 @@ import Loader from "../../components/Loader/Loader";
 import "../../components/Loader/loader.css";
 import debounce from "lodash.debounce";
 import {
-  fetchTokenFromGHL,
-  updateTokenInGHL,
-  refreshToken,
-} from "../../components/token/tokenUtils";
+  getContact,
+  updateContact as updateGhlContact,
+  uploadAgreementFiles,
+} from "../../lib/ghl";
 
 // Configure PDF worker
 pdfjs.GlobalWorkerOptions.workerSrc = `//cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjs.version}/pdf.worker.min.js`;
@@ -31,15 +29,6 @@ const SUB_PACKAGE_IDS = [
 ];
 const MAINTENANCE_PLAN_ID = "Wv9QwWG0VpcIUBsDk08J"; // Maintenance Plan ID
 const TAX_RATE = 0.0635;
-
-// Function to get a valid access token
-const getValidToken = async (tokenData, setTokenData) => {
-  if (!tokenData) {
-    tokenData = await fetchTokenFromGHL();
-    setTokenData(tokenData);
-  }
-  return tokenData.access_token;
-};
 
 // Signature Component
 const SignatureComponent = ({ onSave }) => {
@@ -82,7 +71,6 @@ const SignatureComponent = ({ onSave }) => {
 function Agreement() {
   const navigate = useNavigate();
   const { id } = useParams();
-  const [tokenData, setTokenData] = useState(null);
   const [openItems, setOpenItems] = useState({});
   const [selected, setSelected] = useState([]);
   const [selectedDurations, setSelectedDurations] = useState({});
@@ -114,9 +102,6 @@ function Agreement() {
   const pendingUpdatesRef = useRef({});
   const [isMobile, setIsMobile] = useState(false);
 
-  // Environment variables
-  const GHL_LOCATION_ID = import.meta.env.VITE_GHL_LOCATION_ID;
-
   // Check if mobile on mount and resize
   useEffect(() => {
     const checkMobile = () => {
@@ -131,20 +116,6 @@ function Agreement() {
     };
   }, []);
 
-  // Initialize token on mount
-  useEffect(() => {
-    const initializeToken = async () => {
-      try {
-        const initialToken = await fetchTokenFromGHL();
-        setTokenData(initialToken);
-      } catch (error) {
-        console.error("Failed to initialize token:", error);
-        setError("Failed to fetch token from GHL");
-      }
-    };
-    initializeToken();
-  }, []);
-
   // Fetch contact data and initialize states
   const fetchContactData = async () => {
     if (!id) {
@@ -153,16 +124,7 @@ function Agreement() {
       return;
     }
     try {
-      const accessToken = await getValidToken(tokenData, setTokenData);
-      const response = await axios.get(
-        `https://rest.gohighlevel.com/v1/contacts/${id}`,
-        {
-          headers: {
-            Authorization: `Bearer ${import.meta.env.VITE_GHL_API_TOKEN}`,
-          },
-        }
-      );
-      const contact = response.data.contact;
+      const contact = await getContact(id);
       setContactData(contact);
 
       // Initialize editable fields
@@ -238,7 +200,7 @@ function Agreement() {
     fetchContactData();
     const timer = setTimeout(() => setMinLoading(false), 3000);
     return () => clearTimeout(timer);
-  }, [id, tokenData]);
+  }, [id]);
 
   // Update contact with batched changes
   const updateContact = async () => {
@@ -281,17 +243,7 @@ function Agreement() {
     }
 
     try {
-      const accessToken = await getValidToken(tokenData, setTokenData);
-      await axios.put(
-        `https://rest.gohighlevel.com/v1/contacts/${id}`,
-        payload,
-        {
-          headers: {
-            Authorization: `Bearer ${import.meta.env.VITE_GHL_API_TOKEN}`,
-            "Content-Type": "application/json",
-          },
-        }
-      );
+      await updateGhlContact(id, payload);
 
       setContactData((prev) => {
         const newData = { ...prev };
@@ -329,64 +281,22 @@ function Agreement() {
   };
 
   // Debounced update function
-  const debouncedUpdate = useCallback(debounce(updateContact, 1000), [
-    id,
-    tokenData,
-    setTokenData,
-  ]);
+  const debouncedUpdate = useCallback(debounce(updateContact, 1000), [id]);
 
-  // Upload signature and PDF with token refresh
+  // Upload signature and PDF (backend forwards them to GHL)
   const uploadFiles = async () => {
     if (!signatureData || !modifiedPdfBytes) {
       throw new Error("Signature or PDF not available");
     }
     const signatureBlob = await fetch(signatureData).then((res) => res.blob());
     const pdfBlob = new Blob([modifiedPdfBytes], { type: "application/pdf" });
-    const formData = new FormData();
-    formData.append("SQve6zC3OD09c0tyTCH0", pdfBlob, "contract.pdf");
-    formData.append("vqQ4QmImBvhSqJuQmOZ5", signatureBlob, "signature.png");
-
-    const uploadUrl = `https://services.leadconnectorhq.com/forms/upload-custom-files?contactId=${id}&locationId=${GHL_LOCATION_ID}`;
-    const refreshThreshold = 4 * 60 * 60 * 1000;
-    const currentTime = Date.now();
-    let accessToken;
-
-    if (
-      !tokenData ||
-      !tokenData.expiresAt ||
-      currentTime >= tokenData.expiresAt
-    ) {
-      try {
-        const newTokenData = await refreshToken(tokenData?.refresh_token || "");
-        await updateTokenInGHL(newTokenData);
-        setTokenData(newTokenData);
-        accessToken = newTokenData.access_token;
-      } catch (error) {
-        throw new Error("Token refresh failed: " + error.message);
-      }
-    } else if (tokenData.expiresAt - currentTime <= refreshThreshold) {
-      try {
-        const newTokenData = await refreshToken(tokenData.refresh_token);
-        await updateTokenInGHL(newTokenData);
-        setTokenData(newTokenData);
-        accessToken = newTokenData.access_token;
-      } catch (error) {
-        throw new Error("Token refresh failed: " + error.message);
-      }
-    } else {
-      accessToken = tokenData.access_token;
-    }
-
     try {
-      await axios.post(uploadUrl, formData, {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          Accept: "application/json",
-          Version: "2021-07-28",
-        },
-      });
+      await uploadAgreementFiles(id, pdfBlob, signatureBlob);
     } catch (error) {
-      throw new Error("File upload failed: " + error.message);
+      throw new Error(
+        "File upload failed: " +
+          (error.response?.data?.error || error.message)
+      );
     }
   };
 

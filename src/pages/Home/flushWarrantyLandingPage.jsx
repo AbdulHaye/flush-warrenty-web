@@ -2,13 +2,12 @@
 
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import axios from "axios";
+import { upsertContact } from "../../lib/ghl";
 import Navbar from "../../components/Navbar/navbar";
 import homePic from "../../assets/familyphtot.png";
 import "./flushWarrentyLandingPageStyle.css";
 import Toast from "../../components/Toast/Toast";
 
-const token = import.meta.env.VITE_GHL_API_TOKEN;
 
 const validZipCodes = [
   "06443",
@@ -61,22 +60,12 @@ const InvalidZipModal = ({ onClose, showToast }) => {
     }
     setIsRegistering(true); // Start loading
     try {
-      await axios.post(
-        "https://rest.gohighlevel.com/v1/contacts/",
-        signupData,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "application/json",
-          },
-        }
-      );
+      await upsertContact(signupData);
       onClose();
       showToast("Signed up successfully!", "success");
     } catch (error) {
       const errorMessage =
-        error.response?.data?.email?.message ||
-        error.response?.data?.message ||
+        error.response?.data?.error ||
         "Failed to sign up. Please try again.";
       showToast(errorMessage, "error");
       console.error("Error signing up:", error);
@@ -204,9 +193,7 @@ const FlushWarrantyLandingPage = () => {
       formData.address
     );
     try {
-      const response = await axios.post(
-        "https://rest.gohighlevel.com/v1/contacts/",
-        {
+      const contact = await upsertContact({
           firstName: formData.name,
           phone: formData.phone,
           email: formData.email,
@@ -217,24 +204,14 @@ const FlushWarrantyLandingPage = () => {
           customField: {
             BtRFPx0AxeT6wdt85VnX: formData.role,
           },
-        },
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "application/json",
-            Accept: "application/json",
-            Version: "2021-07-28",
-          },
-        }
-      );
+      });
 
-      localStorage.setItem("contactId", response.data.contact.id);
+      localStorage.setItem("contactId", contact.id);
       handleClose();
       navigate("/shop");
     } catch (error) {
       const errorMessage =
-        error.response?.data?.email?.message ||
-        error.response?.data?.message ||
+        error.response?.data?.error ||
         "Failed to submit. Please try again.";
       showToast(errorMessage, "error");
       console.error(
