@@ -1,119 +1,97 @@
 const nmiService = require("../services/nmiService");
 const ghlService = require("../services/ghlService");
-const axios = require("axios");
-const crypto = require("crypto");
 const config = require("../config/config");
+const { safeEqual } = require("../services/authService");
 
-// Temporary in-memory storage
-const tempStorage = {};
+// NMI fields the browser is allowed to send. security_key is added server-side.
+const ALLOWED_NMI_PARAMS = [
+  "recurring", "start_date", "plan_amount", "plan_payments", "month_frequency",
+  "day_of_month", "payment", "ccnumber", "ccexp", "cvv", "checkaba", "check_account",
+  "check_name", "account_type", "check_type", "first_name", "last_name", "address1",
+  "city", "state", "zip", "country", "email", "phone", "order_description",
+  "payment_token",
+];
 
-// Utility function to verify webhook signature
-const webhookIsVerified = (webhookBody, signingKey, nonce, signature) => {
-  const computedSignature = crypto
+const crypto = require("crypto");
+const webhookIsVerified = (rawBody, signingKey, nonce, signature) => {
+  const computed = crypto
     .createHmac("sha256", signingKey)
-    .update(`${nonce}.${webhookBody}`)
+    .update(`${nonce}.${rawBody}`)
     .digest("hex");
-  return signature === computedSignature;
+  return safeEqual(signature, computed);
+};
+
+const addTag = async (contactId, tag) => {
+  const contact = await ghlService.getContact(contactId);
+  const tags = [...new Set([...(contact.tags || []), tag])];
+  await ghlService.updateContact(contactId, { tags });
 };
 
 exports.createSubscription = async (req, res) => {
   try {
-    console.log("Received request to create subscription:", req.body);
-    const data = await nmiService.createSubscription(req.body.params);
-    const responseData = Object.fromEntries(
-      new URLSearchParams(data).entries()
-    );
+    if (!config.nmiSecurityKey) throw new Error("NMI_SECURITY_KEY is not set");
+    const incoming = new URLSearchParams(req.body?.params || "");
+    const params = new URLSearchParams();
+    for (const key of ALLOWED_NMI_PARAMS) {
+      if (incoming.has(key)) params.append(key, incoming.get(key));
+    }
+    if (params.get("recurring") !== "add_subscription") {
+      return res.status(400).json({ error: "Only subscriptions are supported" });
+    }
+    params.append("security_key", config.nmiSecurityKey);
 
-    if (req.body.contactData) {
+    const data = await nmiService.createSubscription(params.toString());
+    const result = Object.fromEntries(new URLSearchParams(data).entries());
+    console.log("NMI subscription result:", {
+      contactId: req.body?.contactId,
+      response: result.response,
+      responsetext: result.responsetext,
+      transactionid: result.transactionid,
+    });
+
+    if (req.body?.contactId) {
       try {
-        const contact = await ghlService.getContact(req.body.contactId);
-        const currentTags = contact.tags || [];
-        let newTags = [...currentTags];
-
-        if (responseData.response === "1") {
-          console.log("Payment successful:", responseData);
-          console.log("Contact ID:", req.body.contactId);
-          console.log("Contact Data:", req.body.contactData);
-          newTags = [...new Set([...currentTags, "Payment-Successful"])];
-          await ghlService.updateContact(req.body.contactId, {
-            tags: newTags,
-          });
-
-          // Store data temporarily using transactionId as the key
-          const transactionId = responseData.transactionid;
-          tempStorage[transactionId] = {
-            contactId: req.body.contactId,
-            transactionId: transactionId,
-            amount: responseData.plan_amount,
-            date: new Date().toISOString(),
-            contactData: req.body.contactData,
-          };
-        } else if (
-          responseData.response === "2" ||
-          responseData.response === "3"
-        ) {
-          newTags = [...new Set([...currentTags, "Payment-Declined"])];
-          await ghlService.updateContact(req.body.contactId, {
-            tags: newTags,
-          });
-        }
+        if (result.response === "1") await addTag(req.body.contactId, "Payment-Successful");
+        else if (result.response === "2" || result.response === "3")
+          await addTag(req.body.contactId, "Payment-Declined");
       } catch (ghlError) {
-        console.error("Failed to update GHL contact:", ghlError);
+        console.error("Failed to tag GHL contact:", ghlError.message);
       }
     }
 
-    res.json(data);
+    // Only pass back what the browser needs.
+    res.send(
+      new URLSearchParams({
+        response: result.response || "",
+        responsetext: result.responsetext || "",
+        transactionid: result.transactionid || "",
+        subscription_id: result.subscription_id || "",
+      }).toString()
+    );
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    console.error("NMI subscription error:", error.message);
+    res.status(500).json({ error: "Payment could not be processed" });
   }
 };
 
 exports.handleWebhook = async (req, res) => {
-  console.log("Received NMI webhook raw buffer:", req.rawBody);
-  console.log("Webhook signature header:", req.headers["webhook-signature"]);
-
   try {
-    const signingKey = config.nmiSigningKey;
-    console.log("Configured signing key:", signingKey);
     const sigHeader = req.headers["webhook-signature"];
-
-    if (!sigHeader) {
-      throw new Error("Invalid webhook - signature header missing");
-    }
+    if (!sigHeader) throw new Error("signature header missing");
 
     const matches = sigHeader.match(/t=(.*),s=(.*)/);
-    if (!matches || matches.length < 3) {
-      throw new Error("Unrecognized webhook signature format");
+    if (!matches) throw new Error("unrecognized signature format");
+    const [, nonce, signature] = matches;
+
+    if (!config.nmiSigningKey || !webhookIsVerified(req.rawBody, config.nmiSigningKey, nonce, signature)) {
+      throw new Error("invalid signature");
     }
 
-    const nonce = matches[1];
-    const signature = matches[2];
-    console.log("Extracted nonce:", nonce, "signature:", signature);
-
-    if (!webhookIsVerified(req.rawBody, signingKey, nonce, signature)) {
-      throw new Error("Invalid webhook - invalid signature");
-    }
-
-    const eventData = req.body;
-    console.log("Event data:", eventData);
-
-    // Send NMI webhook data directly to GHL webhook
-    console.log("Sending data to GHL webhook URL:", config.ghlWebhookUrl);
-    const ghlResponse = await axios.post(config.ghlWebhookUrl, eventData, {
-      headers: { "Content-Type": "application/json" },
-    });
-    console.log("GHL webhook response:", ghlResponse.status, ghlResponse.data);
-
+    console.log("NMI webhook verified:", req.body?.event_type, req.body?.event_id);
+    await ghlService.triggerWebhook(config.ghlWebhookUrl, req.body);
     res.status(200).json({ message: "Webhook processed successfully" });
   } catch (error) {
-    console.error("Webhook error:", error.message);
-    if (error.response) {
-      console.error(
-        "GHL webhook error response:",
-        error.response.status,
-        error.response.data
-      );
-    }
-    res.status(400).json({ error: error.message });
+    console.error("NMI webhook rejected:", error.message, error.response?.status || "");
+    res.status(400).json({ error: "Invalid webhook" });
   }
 };

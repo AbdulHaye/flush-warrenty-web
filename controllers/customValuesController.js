@@ -1,19 +1,18 @@
-const ghlService = require('../services/ghlService');
+const ghlService = require("../services/ghlService");
+const { handleError } = require("../utils/errorHandler");
 
 exports.getCustomValue = async (req, res) => {
   try {
-    const data = await ghlService.getCustomValue(req.params.id);
-    res.json(data);
+    res.json(await ghlService.getCustomValue(req.params.id));
   } catch (error) {
-    res.status(500).json({ error: 'Failed to fetch from GHL API', details: error.message });
+    handleError(res, "Failed to fetch custom value", error);
   }
 };
 
 exports.updateCustomValue = async (req, res) => {
   try {
-    const data = await ghlService.updateCustomValue(req.params.id, req.body);
-    res.json(data);
+    res.json(await ghlService.updateCustomValue(req.params.id, req.body));
   } catch (error) {
-    res.status(500).json({ error: 'Failed to update GHL API', details: error.message });
+    handleError(res, "Failed to update custom value", error);
   }
 };

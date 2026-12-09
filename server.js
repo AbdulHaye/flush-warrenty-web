@@ -2,28 +2,43 @@ const express = require("express");
 const cors = require("cors");
 const config = require("./config/config");
 
-const app = express();
+const required = ["ghlApiToken", "ghlLocationId", "sessionSecret", "nmiSecurityKey"];
+const missing = required.filter((k) => !config[k]);
+if (missing.length) console.warn("⚠ Missing config:", missing.join(", "), "— check .env");
 
-// Middleware
-app.use(cors());
+const app = express();
+app.set("trust proxy", 1);
+
+// CORS: lock to CORS_ORIGINS in production; open in dev if unset.
+if (!config.corsOrigins.length) console.warn("⚠ CORS_ORIGINS not set — allowing all origins");
+app.use(
+  cors({
+    origin: config.corsOrigins.length ? config.corsOrigins : true,
+  })
+);
+
 app.use(
   express.json({
-    verify: (req, res, buf, encoding) => {
+    limit: "1mb",
+    verify: (req, res, buf) => {
       req.rawBody = buf.toString();
     },
   })
 );
 
-// Routes
-const customValuesRoutes = require("./routes/customValuesRoutes");
-const contactsRoutes = require("./routes/contactsRoutes");
-const tokenRoutes = require("./routes/tokenRoutes");
-const nmiRoutes = require("./routes/nmiRoutes");
+app.use("/api/auth", require("./routes/authRoutes"));
+app.use("/api/contacts", require("./routes/contactsRoutes"));
+app.use("/api/custom-values", require("./routes/customValuesRoutes"));
+app.use("/api", require("./routes/tokenRoutes"));
+app.use("/api", require("./routes/nmiRoutes"));
 
-app.use("/api/custom-values", customValuesRoutes);
-app.use("/api/contacts", contactsRoutes);
-app.use("/api", tokenRoutes);
-app.use("/api", nmiRoutes);
+app.get("/api/health", (req, res) => res.json({ ok: true }));
+
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+  console.error("Unhandled error:", err.message);
+  res.status(err.status || 500).json({ error: "Server error" });
+});
 
 app.listen(config.port, () => {
   console.log(`Server running on http://localhost:${config.port}`);
